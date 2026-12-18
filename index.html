@@ -29,6 +29,7 @@ h1{font-size:clamp(26px,3.4vw,40px);line-height:1.05;margin:0 auto 0 0;font-weig
 .file input{position:absolute;opacity:0;width:1px;height:1px}
 #dl{color:var(--route);font-weight:600;min-height:44px;display:inline-flex;align-items:center}
 #recNote{flex-basis:100%;margin:0;font-size:14px}
+#snd[aria-pressed=false]{opacity:.55}
 #recBtn.on{background:var(--hit);border-color:var(--hit);color:#fff}
 #home{width:9em;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);padding:0 10px;font-size:16px}
 </style>
@@ -39,6 +40,7 @@ h1{font-size:clamp(26px,3.4vw,40px);line-height:1.05;margin:0 auto 0 0;font-weig
     <select id="year" aria-label="Leto"></select>
     <button id="play">▶ Predvajaj</button>
     <button id="restart" title="Na začetek">⟲</button>
+    <button id="snd" aria-pressed="true" title="Zvok vklopljen/izklopljen">🔊</button>
     <select id="speed" aria-label="Hitrost"><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
   </div>
   <div class="ctl">
@@ -173,7 +175,7 @@ function buildCountries(list){
     C[a2] = {a2, sl}; num2a2.set(num, a2);
     for(const k of [a2,a3,name,sl,en]) if(!cIdx.has(norm(k))) cIdx.set(norm(k), a2);
   }
-  const alias = {GB:'anglija,skotska,wales,velika britanija,britanija,uk,vb,zk',US:'zda,usa,amerika',NL:'holandija,nizozemska',CZ:'cesko,ceska republika',BA:'bih,bosna,bosna in hercegovina',MK:'makedonija,s makedonija',RU:'rusija',VA:'vatikan',KR:'koreja,juzna koreja',KP:'severna koreja',TR:'turcija',CI:'slonokoscena obala',AE:'zae,emirati,dubaj',DE:'nemcija',CH:'svica',XK:'kosovo',ME:'crna gora',RS:'srbija'};
+  const alias = {GB:'anglija,skotska,wales,velika britanija,britanija,uk,vb,zk',US:'zda,usa,amerika',NL:'holandija,nizozemska',CZ:'cesko,ceska republika',BA:'bih,bosna,bosna in hercegovina',MK:'makedonija,s makedonija',RU:'rusija',VA:'vatikan',KR:'koreja,juzna koreja',KP:'severna koreja',TR:'turcija',CI:'slonokoscena obala',AE:'zae,emirati,dubaj',DE:'nemcija',CH:'svica',XK:'kosovo',ME:'crna gora',RS:'srbija',TL:'vzhodni timor,east timor,timor leste',CV:'zelenortski otoki',MM:'burma,mjanmar'};
   for(const [a2,s] of Object.entries(alias)) for(const k of s.split(',')) cIdx.set(norm(k), a2);
   return num2a2;
 }
@@ -182,15 +184,18 @@ function buildWorld(world, num2a2){
   const fc = topojson.feature(world, world.objects.countries);
   features = fc.features;
   borders = topojson.mesh(world, world.objects.countries, (a,b) => a !== b);
+  // ena država ima lahko več obrisov (Avstralija + otočki Ashmore in Cartier), zato hranimo seznam
+  const best = new Map();
   for(const f of features){
     const a2 = num2a2.get(f.id) || (f.id === 'XK' ? 'XK' : null); f.a2 = a2; if(!a2) continue;
-    featByA2.set(a2, f);
-    let g = f.geometry;
-    if(g.type === 'MultiPolygon'){ let best = null, ba = -1;
-      for(const p of g.coordinates){ const a = d3.geoArea({type:'Polygon',coordinates:p}); if(a > ba){ ba = a; best = p; } }
-      g = {type:'Polygon', coordinates:best}; }
-    center.set(a2, d3.geoCentroid(g));
+    if(!featByA2.has(a2)) featByA2.set(a2, []);
+    featByA2.get(a2).push(f);
+    const polys = f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [f.geometry.coordinates];
+    for(const pg of polys){ const a = d3.geoArea({type:'Polygon', coordinates:pg});
+      if(a < 2*Math.PI && (!best.has(a2) || a > best.get(a2)[0])) best.set(a2, [a, pg]); }
   }
+  // središče države = središče njenega največjega kosa kopnega
+  for(const [a2, [, pg]] of best) center.set(a2, d3.geoCentroid({type:'Polygon', coordinates:pg}));
 }
 
 function buildCities(rows){
@@ -241,42 +246,48 @@ function parseObjects(objs){
     const start = sRaw?.d || null, end = eRaw?.d || null;
     const year = start ? start.getFullYear() : (sRaw?.y || (isFinite(yRaw) ? yRaw : (end ? end.getFullYear() : null)));
 
-    // države v vrstnem redu
-    const countries = [];
+    // države v vrstnem redu – ista država se lahko ponovi (Hrvaška, BiH, Hrvaška)
+    const listed = [];
     for(const tok of splitList(cRaw)){
       const a2 = cIdx.get(norm(tok));
-      if(a2){ if(countries[countries.length-1] !== a2) countries.push(a2); }
+      if(a2){ if(listed[listed.length-1] !== a2) listed.push(a2); }
       else warn.push(`vrstica ${row}: ne poznam države »${tok}«`);
     }
-    if(!countries.length) return;
+    if(!listed.length) return;
+    const uniq = [...new Set(listed)];
 
-    // mesta – vsako poiščemo med državami te vrstice
+    // odseki: vsak obisk države je svoj odsek; mesta gredo po vrsti v prvi ustrezni odsek naprej
+    const segs = listed.map(a2 => ({a2, stops: []}));
+    let cur = 0;
+    const place = (a2, stop) => {
+      let i = segs.findIndex((x, k) => k >= cur && x.a2 === a2);
+      if(i < 0){ segs.splice(cur + 1, 0, {a2, stops: []}); i = cur + 1; }   // vrnitev v državo, ki je že bila
+      cur = i; segs[i].stops.push({...stop, a2});
+    };
+
     const lat = parseFloat(pick(m, ['lat','sirina','latitude'])), lon = parseFloat(pick(m, ['lon','lng','dolzina','longitude']));
     const tokens = splitList(pick(m, ['mesta','mesto','kraj','kraji','city','cities']));
-    const stops = [];
     tokens.forEach(t => {
       const mm = t.match(/^(.*?)\s*\(\s*(-?\d+(?:\.\d+)?)\s*[,; ]\s*(-?\d+(?:\.\d+)?)\s*\)$/);
       let name = t, c = null;
       if(mm){ name = mm[1] || t; c = [+mm[3], +mm[2]]; }
       else if(tokens.length === 1 && isFinite(lat) && isFinite(lon)) c = [lon, lat];
       if(c){
-        const a2 = countries.find(a => featByA2.has(a) && d3.geoContains(featByA2.get(a), c))
-          || countries.slice().sort((a,b) => d3.geoDistance(center.get(a)||[0,0], c) - d3.geoDistance(center.get(b)||[0,0], c))[0];
-        stops.push({name, lon: c[0], lat: c[1], a2}); return;
+        const a2 = uniq.find(a => (featByA2.get(a) || []).some(f => d3.geoContains(f, c)))
+          || uniq.slice().sort((a,b) => d3.geoDistance(center.get(a)||[0,0], c) - d3.geoDistance(center.get(b)||[0,0], c))[0];
+        place(a2, {name, lon: c[0], lat: c[1]}); return;
       }
-      for(const a2 of countries){ const ci = cityIdx.get(a2 + '|' + norm(t));
-        if(ci != null){ stops.push({name, lat: cities[ci][2], lon: cities[ci][3], a2}); return; } }
-      warn.push(`vrstica ${row}: ne najdem kraja »${t}«` + (countries.length === 1 ? ' – uporabljam sredino države' : ' – izpuščen'));
-      if(countries.length === 1){ const cc = center.get(countries[0]) || [0,0]; stops.push({name, lat: cc[1], lon: cc[0], a2: countries[0], guess: true}); }
+      // najprej iščemo v trenutni in naslednjih državah, šele nato v prejšnjih
+      const order = [...new Set([...segs.slice(cur), ...segs.slice(0, cur)].map(x => x.a2))];
+      for(const a2 of order){ const ci = cityIdx.get(a2 + '|' + norm(t));
+        if(ci != null){ place(a2, {name, lat: cities[ci][2], lon: cities[ci][3]}); return; } }
+      warn.push(`vrstica ${row}: ne najdem kraja »${t}«` + (uniq.length === 1 ? ' – uporabljam sredino države' : ' – izpuščen'));
+      if(uniq.length === 1){ const cc = center.get(uniq[0]) || [0,0]; place(uniq[0], {name, lat: cc[1], lon: cc[0], guess: true}); }
     });
-    // države brez mest dobijo točko v svojem središču, na pravem mestu v zaporedju
-    countries.forEach((a2, k) => {
-      if(stops.some(s => s.a2 === a2)) return;
-      const before = new Set(countries.slice(0, k));
-      let at = 0; stops.forEach((s, j) => { if(before.has(s.a2)) at = j + 1; });
-      const cc = center.get(a2) || [0,0];
-      stops.splice(at, 0, {name: '', lat: cc[1], lon: cc[0], a2});
-    });
+    // odsek brez mest dobi točko v središču države
+    const stops = segs.flatMap((x, k) => (x.stops.length ? x.stops
+      : [{name: '', lat: (center.get(x.a2)||[0,0])[1], lon: (center.get(x.a2)||[0,0])[0], a2: x.a2}]).map(st => ({...st, seg: k})));
+    const countries = segs.map(x => x.a2);
     trips.push({start, end, year, countries, stops, note: pick(m, ['opomba','opis','note','komentar']) ?? '',
       group: pick(m, ['potovanje','trip','skupina']) ?? '', row});
   });
@@ -290,7 +301,9 @@ function parseObjects(objs){
   for(const t of trips){
     const p = merged[merged.length-1];
     if(p && t.group !== '' && String(p.group) === String(t.group)){
-      p.stops.push(...t.stops); for(const a of t.countries) if(p.countries[p.countries.length-1] !== a) p.countries.push(a);
+      let off = p.countries.length, tc = t.countries;
+      if(p.countries[off-1] === tc[0]){ off -= 1; tc = tc.slice(1); }
+      p.stops.push(...t.stops.map(st => ({...st, seg: st.seg + off}))); p.countries.push(...tc);
       if(t.start && (!p.start || t.start < p.start)) p.start = t.start;
       const te = t.end || t.start; if(te && (!p.end || te > p.end)) p.end = te;
       if(t.note) p.note = [p.note, t.note].filter(Boolean).join('; ');
@@ -345,7 +358,7 @@ function buildPlan(){
     t.stops.forEach((s, j) => {
       const to = [s.lon, s.lat]; plan.push({from: pos || to, to, trip: i, stop: j}); pos = to;
       const nx = t.stops[j+1];
-      if(mode === 'country' && (!nx || nx.a2 !== s.a2)) goHome(i);
+      if(mode === 'country' && (!nx || nx.seg !== s.seg)) goHome(i);
     });
     if(mode === 'trip') goHome(i);
   });
@@ -366,7 +379,7 @@ const names = a => a.map(x => C[x]?.sl || x);
 const join = (...xs) => xs.filter(Boolean).join(' · ');
 
 function renderList(){
-  $('#list').innerHTML = list.map((t,i) => `<li data-i="${i}"><button><span class="fl">${t.countries.map(a => `<img alt="" src="${flagURL(a)}">`).join('')}</span><span><span class="t">${esc(names(t.countries).join(' → '))}</span><span class="s">${esc(join(t.stops.map(s=>s.name).filter(Boolean).join(' · '), fmtRange(t.start, t.end)) || '—')}</span></span></button></li>`).join('')
+  $('#list').innerHTML = list.map((t,i) => `<li data-i="${i}"><button><span class="fl">${[...new Set(t.countries)].map(a => `<img alt="" src="${flagURL(a)}">`).join('')}</span><span><span class="t">${esc(names(t.countries).join(' → '))}</span><span class="s">${esc(join(t.stops.map(s=>s.name).filter(Boolean).join(' · '), fmtRange(t.start, t.end)) || '—')}</span></span></button></li>`).join('')
     || '<li class="muted">Za to izbiro ni potovanj.</li>';
 }
 function renderStats(){
@@ -407,8 +420,48 @@ function jumpTo(tripIdx){
 }
 
 const stampSet = new Set();
-function stamp(a2){ if(stampSet.has(a2)) return; stampSet.add(a2);
-  const im = new Image(); im.src = flagURL(a2); im.alt = C[a2]?.sl || a2; im.title = im.alt; $('#stamps').append(im); }
+/* ---------- zvok (sintetiziran v brskalniku, brez datotek) ---------- */
+let ac = null, master = null, noiseBuf = null;
+const soundOn = () => $('#snd').getAttribute('aria-pressed') === 'true';
+function audio(){
+  if(!ac){ try{ ac = new (window.AudioContext || window.webkitAudioContext)(); master = ac.createGain(); master.gain.value = 0.7; master.connect(ac.destination); }catch(e){ return null; } }
+  if(ac.state === 'suspended') ac.resume().catch(() => {});
+  return ac;
+}
+function tone(freq, t, dur, type = 'sine', vol = 0.3){
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(master); o.start(t); o.stop(t + dur + 0.05);
+}
+function noise(){
+  if(!noiseBuf){ noiseBuf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate); const d = noiseBuf.getChannelData(0); for(let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+  const n = ac.createBufferSource(); n.buffer = noiseBuf; n.loop = true; return n;
+}
+const ready = () => soundOn() && audio();
+const sfx = {
+  // šum letenja: filtriran šum, ki naraste in upade
+  whoosh(ms){ if(!ready()) return; const t = ac.currentTime, d = Math.max(0.4, Math.min(6, ms / 1000));
+    const n = noise(), f = ac.createBiquadFilter(), g = ac.createGain();
+    f.type = 'bandpass'; f.Q.value = 0.9;
+    f.frequency.setValueAtTime(300, t); f.frequency.exponentialRampToValueAtTime(1300, t + d * 0.5); f.frequency.exponentialRampToValueAtTime(320, t + d);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16, t + d * 0.45); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + d + 0.05); },
+  // novo mesto v isti državi: kratek »pling«
+  city(){ if(!ready()) return; const t = ac.currentTime; tone(1046, t, 0.35, 'sine', 0.16); tone(1568, t + 0.07, 0.4, 'sine', 0.1); },
+  // nova država: udarec žiga + dva tona
+  stamp(){ if(!ready()) return; const t = ac.currentTime;
+    tone(130, t, 0.2, 'sine', 0.55);
+    const n = noise(), f = ac.createBiquadFilter(), g = ac.createGain();
+    f.type = 'highpass'; f.frequency.value = 1500; g.gain.setValueAtTime(0.22, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
+    n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + 0.1);
+    tone(784, t + 0.09, 0.35, 'triangle', 0.12); tone(1175, t + 0.18, 0.5, 'triangle', 0.1); },
+  home(){ if(!ready()) return; const t = ac.currentTime; tone(784, t, 0.3, 'sine', 0.13); tone(523, t + 0.13, 0.55, 'sine', 0.13); },
+  end(){ if(!ready()) return; const t = ac.currentTime; [523, 659, 784, 1046].forEach((fq, i) => tone(fq, t + i * 0.13, 0.7, 'triangle', 0.13)); }
+};
+
+function stamp(a2){ if(stampSet.has(a2)) return false; stampSet.add(a2);
+  const im = new Image(); im.src = flagURL(a2); im.alt = C[a2]?.sl || a2; im.title = im.alt; $('#stamps').append(im); return true; }
 
 function markList(i){ document.querySelectorAll('#list li').forEach(li => { const n = +li.dataset.i; li.classList.toggle('on', n === i); li.classList.toggle('done', n < i); });
   document.querySelector('#list li.on')?.scrollIntoView({block:'nearest', behavior:'smooth'}); }
@@ -418,15 +471,15 @@ function showCard(p){
   if(p.home){ card = {title:'Domov', cities:[[home.name,0]]};
     c.innerHTML = `<h2>Domov</h2><div class="cities">${esc(home.name)}</div>`; c.classList.remove('hide'); return; }
   const t = list[p.trip], s = t.stops[p.stop];
-  const here = t.stops.map((x,j) => [x,j]).filter(([x]) => x.a2 === s.a2 && x.name);
-  const route = t.countries.length > 1 ? t.countries.map(a => a === s.a2 ? `<b>${esc(C[a]?.sl)}</b>` : esc(C[a]?.sl)).join(' → ') : '';
+  const here = t.stops.map((x,j) => [x,j]).filter(([x]) => x.seg === s.seg && x.name);
+  const route = t.countries.length > 1 ? t.countries.map((a,k) => k === s.seg ? `<b>${esc(C[a]?.sl)}</b>` : esc(C[a]?.sl)).join(' → ') : '';
   c.innerHTML = `<img class="flag" alt="" src="${flagURL(s.a2)}"><h2>${esc(C[s.a2]?.sl || s.a2)}</h2>
     ${here.length ? `<div class="cities">${here.map(([x,j]) => j === p.stop ? `<b>${esc(x.name)}</b>` : esc(x.name)).join(' → ')}</div>` : ''}
     ${route ? `<div class="route">${route}</div>` : ''}
     <div class="meta">${esc(join(fmtRange(t.start, t.end), nightsTxt(t), `${p.trip+1}/${list.length}`, t.note))}</div>`;
   c.classList.remove('hide');
   card = {a2: s.a2, title: C[s.a2]?.sl || s.a2, cities: here.map(([x,j]) => [x.name, j === p.stop]),
-    route: t.countries.length > 1 ? t.countries.map(a => [C[a]?.sl, a === s.a2]) : null,
+    route: t.countries.length > 1 ? t.countries.map((a,k) => [C[a]?.sl, k === s.seg]) : null,
     meta: join(fmtRange(t.start, t.end), nightsTxt(t), `${p.trip+1}/${list.length}`, t.note)};
 }
 let card = null, progress = 0;
@@ -442,8 +495,11 @@ function tick(now){
       tgt.k = zoomFor(p.d) * (1 - 0.35 * Math.sin(Math.PI * u) * Math.min(1, p.d * 3));
       if(!p.shown){ p.shown = true; markList(p.home ? -1 : p.trip);
         const prev = plan[step-1], s = stopOf(p);
-        if(s && (!stopOf(prev) || stopOf(prev).a2 !== s.a2 || prev.trip !== p.trip)) showCard(p); }
-      if(u >= 1){ phase = 'dwell'; t0 = now; if(!p.home) stamp(stopOf(p).a2); showCard(p); }
+        if(s && (!stopOf(prev) || stopOf(prev).seg !== s.seg || prev.trip !== p.trip)) showCard(p);
+        if(p.d > 0.002) sfx.whoosh(flyMs(p)); }
+      if(u >= 1){ phase = 'dwell'; t0 = now;
+        if(p.home) sfx.home(); else if(stamp(stopOf(p).a2)) sfx.stamp(); else sfx.city();
+        showCard(p); }
     } else if(phase === 'dwell' && now - t0 >= dwellMs(p)){
       p.shown = false;
       if(step < plan.length - 1){ step++; phase = 'fly'; t0 = now; plan[step].u = 0; plan[step].shown = false; }
@@ -451,6 +507,7 @@ function tick(now){
         const lbl = year === 'all' ? 'Vsa leta' : year === 'none' ? 'Konec' : year;
         $('#card').innerHTML = `<h2>${esc(lbl)}</h2><div class="cities">${list.length} potovanj · ${stampSet.size} držav</div>`; $('#card').classList.remove('hide');
         card = {title: String(lbl), cities: [[`${list.length} potovanj · ${stampSet.size} držav`, 0]]};
+        sfx.end();
         if(rec) rec.endAt = now + 2500; }
     }
     updateBar((step + (phase === 'fly' ? (plan[step].u||0) : 1)) / plan.length);
@@ -502,7 +559,7 @@ function render(ctx, w, h, now){
   const seen = phase === 'idle' ? new Set(list.flatMap(t => t.countries)) : stampSet;
   ctx.fillStyle = '#2b5560'; ctx.beginPath(); for(const f of features) if(!seen.has(f.a2)) path(f); ctx.fill();
   ctx.fillStyle = '#c94a5f'; ctx.beginPath(); for(const f of features) if(seen.has(f.a2) && f.a2 !== curA2) path(f); ctx.fill();
-  if(curA2 && featByA2.has(curA2)){ ctx.fillStyle = '#ff5d73'; ctx.beginPath(); path(featByA2.get(curA2)); ctx.fill(); }
+  if(curA2 && featByA2.has(curA2)){ ctx.fillStyle = '#ff5d73'; ctx.beginPath(); for(const f of featByA2.get(curA2)) path(f); ctx.fill(); }
   ctx.strokeStyle = 'rgba(7,20,25,.7)'; ctx.lineWidth = .6; ctx.beginPath(); path(borders); ctx.stroke();
 
   const done = phase === 'idle' ? plan : plan.slice(0, step);
@@ -612,10 +669,17 @@ function startRec(){
   if(!plan.length) return;
   const [W, H] = {'16:9':[1920,1080], '9:16':[1080,1920], '1:1':[1080,1080]}[$('#fmt').value];
   const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const types = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
+  // z zvokom, če je vklopljen: zvoki gredo hkrati v zvočnike in v posnetek
+  const withAudio = soundOn() && audio() && ac.createMediaStreamDestination;
+  const types = withAudio
+    ? ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/mp4', 'video/webm']
+    : ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
   const mime = window.MediaRecorder && c.captureStream ? types.find(t => MediaRecorder.isTypeSupported(t)) : null;
   if(!mime){ $('#warn').textContent = 'Ta brskalnik ne zna posneti videa. Poskusi v Chromu, Edgu ali Firefoxu.'; return; }
-  const mr = new MediaRecorder(c.captureStream(30), {mimeType: mime, videoBitsPerSecond: 12e6});
+  const stream = c.captureStream(30);
+  let dest = null;
+  if(withAudio){ dest = ac.createMediaStreamDestination(); master.connect(dest); dest.stream.getAudioTracks().forEach(tr => stream.addTrack(tr)); }
+  const mr = new MediaRecorder(stream, {mimeType: mime, videoBitsPerSecond: 12e6});
   const chunks = []; mr.ondataavailable = e => e.data.size && chunks.push(e.data);
   mr.onstop = () => {
     const blob = new Blob(chunks, {type: mime.split(';')[0]});
@@ -626,7 +690,7 @@ function startRec(){
     lastVideo = {blob, name};
     if(!dlNs) try{ a.click(); }catch(e){}
   };
-  rec = {c, x: c.getContext('2d'), W, H, mr, endAt: 0};
+  rec = {c, x: c.getContext('2d'), W, H, mr, dest, endAt: 0};
   reset(); recordFrame(performance.now());
   mr.start(1000);
   $('#recBtn').textContent = '■ Ustavi snemanje'; $('#recBtn').classList.add('on');
@@ -635,6 +699,7 @@ function startRec(){
 function stopRec(){
   if(!rec) return; const r = rec; rec = null;
   try{ r.mr.stop(); }catch(e){}
+  if(r.dest) setTimeout(() => { try{ master.disconnect(r.dest); }catch(e){} }, 300);
   $('#recBtn').textContent = '⏺ Izvozi video'; $('#recBtn').classList.remove('on');
 }
 
@@ -665,6 +730,10 @@ $('#home').addEventListener('change', selectYear);
 $('#play').addEventListener('click', play);
 $('#restart').addEventListener('click', () => { if(rec) stopRec(); reset(); });
 $('#recBtn').addEventListener('click', () => rec ? stopRec() : startRec());
+const setSnd = on => { $('#snd').setAttribute('aria-pressed', on); $('#snd').textContent = on ? '🔊' : '🔇'; };
+try{ if(localStorage.getItem('potovanja-zvok') === '0') setSnd(false); }catch(e){}
+$('#snd').addEventListener('click', () => { const on = !soundOn(); setSnd(on); if(on) audio(); try{ localStorage.setItem('potovanja-zvok', on ? '1' : '0'); }catch(e){} });
+$('#play').addEventListener('click', () => { if(soundOn()) audio(); });
 if(window.top !== window.self){ $('#recNote').hidden = false; $('#recNote').textContent = 'Če prenos videa tukaj ne deluje, ga izvozi na svoji strani (GitHub, Netlify).'; }
 $('#list').addEventListener('click', e => { const li = e.target.closest('li[data-i]'); if(li) jumpTo(+li.dataset.i); });
 $('#demo').addEventListener('click', () => setData(rowsFromAoA(DEMO), 'Vzorčni podatki – naloži svoj Excel zgoraj.'));
