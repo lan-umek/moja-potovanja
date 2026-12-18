@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="sl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Moja potovanja</title>
+<meta name="claude:search" content="Animated travel map: load an Excel sheet of trips, pick a year and watch the route fly across a spinning 3D globe from country to country and city to city. Each stop shows the country's flag, dates and cities, with a strip of collected flags and yearly totals. Similar to a travel-route animation or flight-path globe.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#071419;--panel:#0d222a;--line:#1d3b45;--ink:#eaf4f2;--mute:#8fb0b0;--land:#2b5560;--hit:#ff5d73;--now:#ffe3e7;--route:#6ff0c6}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Outfit,system-ui,sans-serif;overflow-x:clip}
+button,select,input,textarea{font:inherit;color:inherit}
+button,select,.file{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);padding:0 14px;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible,.file:focus-within{outline:2px solid var(--route);outline-offset:2px}
+.muted{color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px clamp(12px,3vw,28px);border-bottom:1px solid var(--line)}
+h1{font-size:clamp(26px,3.4vw,40px);line-height:1.05;margin:0 auto 0 0;font-weight:800;letter-spacing:-.01em}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#play{background:var(--hit);border-color:var(--hit);color:#fff;font-weight:700;min-width:120px}
+.file{display:inline-flex;align-items:center;gap:6px}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+#dl{color:var(--route);font-weight:600;min-height:44px;display:inline-flex;align-items:center}
+#recNote{flex-basis:100%;margin:0;font-size:14px}
+#recBtn.on{background:var(--hit);border-color:var(--hit);color:#fff}
+#home{width:9em;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);padding:0 10px;font-size:16px}
+</style>
+<header>
+  <h1>Moja potovanja</h1>
+  <div class="ctl">
+    <label class="file" title="Naloži Excel"><input id="file" type="file" accept=".xlsx,.xls,.csv,.ods">📂 Naloži Excel</label>
+    <select id="year" aria-label="Leto"></select>
+    <button id="play">▶ Predvajaj</button>
+    <button id="restart" title="Na začetek">⟲</button>
+    <select id="speed" aria-label="Hitrost"><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+  </div>
+  <div class="ctl">
+    <select id="homeMode" aria-label="Vračanje domov"><option value="trip" selected>Domov po koncu potovanja</option><option value="country">Domov po vsaki državi</option><option value="none">Brez vračanja domov</option></select>
+    <input id="home" value="Ljubljana" aria-label="Domači kraj" title="Domači kraj">
+  </div>
+  <div class="ctl">
+    <select id="fmt" aria-label="Oblika videa"><option value="16:9">Video 16:9</option><option value="9:16">Video 9:16 (telefon)</option><option value="1:1">Video 1:1</option></select>
+    <button id="recBtn">⏺ Izvozi video</button>
+    <a id="dl" hidden></a>
+  </div>
+  <p id="recNote" class="muted" hidden></p>
+</header>
+
+<style>
+main{display:grid;grid-template-columns:minmax(0,1fr) 360px;min-height:calc(100vh - 74px)}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+#stage{position:relative;min-height:62vh;overflow:hidden;background:radial-gradient(ellipse at 50% 45%,#0e2b35 0%,var(--bg) 70%)}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#card{position:absolute;left:clamp(10px,2vw,24px);top:clamp(10px,2vw,24px);max-width:min(340px,calc(100% - 20px));background:rgba(7,20,25,.82);backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:16px;padding:14px 16px;transition:opacity .3s,transform .3s}
+#card.hide{opacity:0;transform:translateY(-6px)}
+#card .flag{width:84px;height:63px;border-radius:6px;box-shadow:0 2px 12px rgba(0,0,0,.5);display:block;margin-bottom:10px;object-fit:cover;background:var(--land)}
+#card h2{margin:0;font-size:28px;line-height:1.05}
+#card .cities{margin:6px 0 2px;font-size:17px}
+#card .cities b{color:var(--hit)}
+#card .route{font-size:14px;margin:4px 0 2px;color:var(--mute)}
+#card .route b{color:var(--ink)}
+#card .meta{font-size:14px;color:var(--mute)}
+#load{position:absolute;inset:0;display:grid;place-items:center;font-size:18px;color:var(--mute)}
+#bar{position:absolute;left:0;right:0;bottom:0;height:6px;background:var(--line)}
+#bar i{display:block;height:100%;width:0;background:var(--route)}
+#stamps{position:absolute;left:0;right:0;bottom:6px;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;padding:10px}
+#stamps img{width:34px;height:25px;border-radius:3px;box-shadow:0 1px 6px rgba(0,0,0,.6);animation:pop .5s ease-out}
+@keyframes pop{from{transform:scale(2.2) rotate(-12deg);opacity:0}to{transform:none;opacity:1}}
+</style>
+<main>
+<section id="stage">
+  <canvas id="cv"></canvas>
+  <div id="load">Nalagam zemljevid …</div>
+  <div id="card" class="hide"></div>
+  <div id="stamps"></div>
+  <div id="bar"><i></i></div>
+</section>
+
+<style>
+aside{border-left:1px solid var(--line);padding:18px;display:flex;flex-direction:column;gap:16px;max-height:calc(100vh - 74px);overflow:auto}
+@media(max-width:900px){aside{border-left:0;border-top:1px solid var(--line);max-height:none}}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.stats div{background:var(--panel);border-radius:12px;padding:10px}
+.stats b{display:block;font-size:24px;line-height:1.1}
+.stats span{font-size:13px;color:var(--mute)}
+#src{font-size:13px;color:var(--mute);margin:0}
+ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+li button{width:100%;display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center;text-align:left;padding:8px 10px;border-color:transparent;background:transparent}
+li button:hover{background:var(--panel)}
+li.on button{background:var(--panel);border-color:var(--hit)}
+li.done button{opacity:.75}
+li .fl{display:flex;width:52px}
+li .fl img+img{margin-left:-26px}
+li img{width:36px;height:27px;border-radius:3px;object-fit:cover;background:var(--land)}
+li .t{font-weight:600;display:block}
+li .s{display:block;font-size:13px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#warn{font-size:14px;color:#ffc2ca;margin:0}
+details{background:var(--panel);border-radius:12px;padding:10px 14px}
+summary{cursor:pointer;font-weight:600;min-height:28px}
+details table{border-collapse:collapse;font-size:13px;margin:8px 0;width:100%}
+details td,details th{border:1px solid var(--line);padding:3px 6px;text-align:left}
+textarea{width:100%;min-height:110px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:16px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+</style>
+<aside>
+  <div class="stats" id="stats"></div>
+  <p id="src"></p>
+  <p id="warn"></p>
+  <ol id="list"></ol>
+  <details>
+    <summary>Kako pripraviti Excel</summary>
+    <p>Ena vrstica = eno potovanje, lahko čez več držav. Obvezen je le stolpec <i>Država</i>; vse drugo je neobvezno.</p>
+    <table><tr><th>Leto</th><th>Od</th><th>Do</th><th>Država</th><th>Mesta</th></tr>
+    <tr><td>2024</td><td></td><td></td><td>Avstrija</td><td>Dunaj</td></tr>
+    <tr><td></td><td>14.6.2024</td><td>26.6.2024</td><td>Hrvaška, BiH, Črna gora</td><td>Split, Mostar, Kotor</td></tr>
+    <tr><td>2024</td><td></td><td></td><td>Hrvaška</td><td>Motovun (45.336, 13.828)</td></tr></table>
+    <p class="muted" style="font-size:14px">Več držav loči z vejico – pot gre po vrsti, domov pa šele po zadnji (ali po vsaki, če tako izbereš zgoraj). Brez datumov je vrstni red tak kot v tabeli; leto vzame iz datuma ali stolpca <i>Leto</i>. Državo lahko napišeš po slovensko, angleško ali kot kodo (HR). Mesta same poiščejo svojo državo; manjše kraje dopolni s koordinatami v oklepaju. Država brez mest dobi točko v svoji sredini. Če želiš potovanje razbiti na več vrstic, jim daj isto oznako v stolpcu <i>Potovanje</i>.</p>
+    <p style="margin-bottom:4px">… ali vrstice prilepi sem (kopiraj iz Excela skupaj z naslovi):</p>
+    <textarea id="paste" placeholder="Država	Mesta"></textarea>
+    <div class="row"><button id="usePaste">Uporabi prilepljeno</button><button id="demo">Vzorčni podatki</button></div>
+  </details>
+</aside>
+</main>
+
+<script src="lib/d3.min.js"></script>
+<script src="lib/topojson.min.js"></script>
+<script src="lib/xlsx.full.min.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const norm = s => String(s ?? '').replace(/[đĐ]/g,'d').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const DAY = 864e5;
+
+/* ---------- vzorčni podatki (ena vrstica = eno potovanje, lahko čez več držav) ---------- */
+const DEMO = [
+  ['Leto','Od','Do','Država','Mesta','Opomba'],
+  [2024,'','','Avstrija','Dunaj','koncert'],
+  [2024,'2024-04-18','2024-04-22','Italija','Benetke, Firence',''],
+  [2024,'2024-06-14','2024-06-26','Hrvaška, Bosna in Hercegovina, Črna gora','Zagreb, Split, Mostar, Dubrovnik, Kotor (42.424, 18.771)','dopust po Balkanu'],
+  [2024,'','','Portugalska','Lizbona, Porto',''],
+  [2024,'2024-10-02','2024-10-06','Nemčija','München','konferenca'],
+  [2025,'','','Francija, Belgija, Nizozemska','Pariz, Bruselj, Amsterdam','z vlakom'],
+  [2025,'','','Madžarska','Budimpešta',''],
+  [2025,'2025-07-05','2025-07-26','Japonska','Tokio, Kjoto, Osaka',''],
+  [2025,'','','Združeno kraljestvo','London, Edinburgh','']
+];
+
+/* ---------- podatki o svetu ---------- */
+let features = [], borders, featByA2 = new Map(), center = new Map();
+let C = {}, cIdx = new Map(), cities = [], cityIdx = new Map(), cityAny = new Map();
+let flags = null; const flagCache = new Map();
+
+async function getJSON(url, label){
+  const r = await fetch(url); const rd = r.body.getReader(); const parts = []; let n = 0;
+  for(;;){ const {done,value} = await rd.read(); if(done) break; parts.push(value); n += value.length;
+    $('#load').textContent = `Nalagam ${label} … ${(n/1048576).toFixed(1)} MB`; }
+  return JSON.parse(new TextDecoder().decode(await new Blob(parts).arrayBuffer()));
+}
+
+function buildCountries(list){
+  let dSl, dEn; try{ dSl = new Intl.DisplayNames(['sl'],{type:'region'}); dEn = new Intl.DisplayNames(['en'],{type:'region'}); }catch(e){}
+  const num2a2 = new Map();
+  for(const [a2,a3,num,name] of list){
+    let sl = name, en = name; try{ sl = dSl?.of(a2) || name; en = dEn?.of(a2) || name; }catch(e){}
+    C[a2] = {a2, sl}; num2a2.set(num, a2);
+    for(const k of [a2,a3,name,sl,en]) if(!cIdx.has(norm(k))) cIdx.set(norm(k), a2);
+  }
+  const alias = {GB:'anglija,skotska,wales,velika britanija,britanija,uk,vb,zk',US:'zda,usa,amerika',NL:'holandija,nizozemska',CZ:'cesko,ceska republika',BA:'bih,bosna,bosna in hercegovina',MK:'makedonija,s makedonija',RU:'rusija',VA:'vatikan',KR:'koreja,juzna koreja',KP:'severna koreja',TR:'turcija',CI:'slonokoscena obala',AE:'zae,emirati,dubaj',DE:'nemcija',CH:'svica',XK:'kosovo',ME:'crna gora',RS:'srbija'};
+  for(const [a2,s] of Object.entries(alias)) for(const k of s.split(',')) cIdx.set(norm(k), a2);
+  return num2a2;
+}
+
+function buildWorld(world, num2a2){
+  const fc = topojson.feature(world, world.objects.countries);
+  features = fc.features;
+  borders = topojson.mesh(world, world.objects.countries, (a,b) => a !== b);
+  for(const f of features){
+    const a2 = num2a2.get(f.id) || (f.id === 'XK' ? 'XK' : null); f.a2 = a2; if(!a2) continue;
+    featByA2.set(a2, f);
+    let g = f.geometry;
+    if(g.type === 'MultiPolygon'){ let best = null, ba = -1;
+      for(const p of g.coordinates){ const a = d3.geoArea({type:'Polygon',coordinates:p}); if(a > ba){ ba = a; best = p; } }
+      g = {type:'Polygon', coordinates:best}; }
+    center.set(a2, d3.geoCentroid(g));
+  }
+}
+
+function buildCities(rows){
+  cities = rows;
+  rows.forEach((r,i) => {
+    for(const n of [r[0], ...(r[5] ? r[5].split('|') : [])]){ const k = norm(n);
+      if(!cityIdx.has(r[1] + '|' + k)) cityIdx.set(r[1] + '|' + k, i);
+      if(!cityAny.has(k)) cityAny.set(k, i); }
+    if(!center.has(r[1])) center.set(r[1], [r[3], r[2]]);
+  });
+}
+
+function flagURL(a2){
+  if(!a2) return '';
+  if(flagCache.has(a2)) return flagCache.get(a2);
+  const svg = flags?.[a2.toLowerCase()]; if(!svg) return '';
+  const u = URL.createObjectURL(new Blob([svg], {type:'image/svg+xml'}));
+  flagCache.set(a2, u); return u;
+}
+
+/* ---------- branje tabele ---------- */
+// vrne {d: Date} ali {y: leto} ali null
+function toDate(v){
+  if(v == null || v === '') return null;
+  if(v instanceof Date && !isNaN(v)){ const d = new Date(v.getTime() + 12*36e5); return {d: new Date(d.getFullYear(), d.getMonth(), d.getDate())}; }
+  if(typeof v === 'number'){
+    if(v >= 1900 && v <= 2100) return {y: v};
+    const d = new Date(Math.round((v - 25569) * DAY)); return {d: new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())}; }
+  const s = String(v).trim(); let m;
+  if(m = s.match(/^(\d{1,2})\s*[.\/]\s*(\d{1,2})\s*[.\/]\s*(\d{4})/)) return {d: new Date(+m[3], m[2]-1, +m[1])};
+  if(m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/)) return {d: new Date(+m[1], m[2]-1, +m[3])};
+  if(m = s.match(/^(\d{4})$/)) return {y: +m[1]};
+  return null;
+}
+const pick = (m, keys) => { for(const k of keys) if(m[k] != null && String(m[k]).trim() !== '') return m[k]; };
+const splitList = v => String(v ?? '').split(/[;\n→>]|,(?![^()]*\))|\s+[-–]\s+/).map(s => s.trim()).filter(Boolean);
+
+function parseObjects(objs){
+  const trips = [], warn = [];
+  objs.forEach((o, i) => {
+    const m = {}; for(const k in o) m[norm(k)] = o[k];
+    const row = i + 2;
+    const sRaw = toDate(pick(m, ['od','zacetek','datum od','datum','zacetni datum','datum zacetka','start','from','date']));
+    const eRaw = toDate(pick(m, ['do','konec','datum do','koncni datum','datum konca','end','to']));
+    const yRaw = parseInt(pick(m, ['leto','year']));
+    const cRaw = pick(m, ['drzava','drzave','country','countries','dezela']);
+    if(!cRaw){ if(Object.values(o).some(v => String(v).trim())) warn.push(`vrstica ${row}: manjka država`); return; }
+    const start = sRaw?.d || null, end = eRaw?.d || null;
+    const year = start ? start.getFullYear() : (sRaw?.y || (isFinite(yRaw) ? yRaw : (end ? end.getFullYear() : null)));
+
+    // države v vrstnem redu
+    const countries = [];
+    for(const tok of splitList(cRaw)){
+      const a2 = cIdx.get(norm(tok));
+      if(a2){ if(countries[countries.length-1] !== a2) countries.push(a2); }
+      else warn.push(`vrstica ${row}: ne poznam države »${tok}«`);
+    }
+    if(!countries.length) return;
+
+    // mesta – vsako poiščemo med državami te vrstice
+    const lat = parseFloat(pick(m, ['lat','sirina','latitude'])), lon = parseFloat(pick(m, ['lon','lng','dolzina','longitude']));
+    const tokens = splitList(pick(m, ['mesta','mesto','kraj','kraji','city','cities']));
+    const stops = [];
+    tokens.forEach(t => {
+      const mm = t.match(/^(.*?)\s*\(\s*(-?\d+(?:\.\d+)?)\s*[,; ]\s*(-?\d+(?:\.\d+)?)\s*\)$/);
+      let name = t, c = null;
+      if(mm){ name = mm[1] || t; c = [+mm[3], +mm[2]]; }
+      else if(tokens.length === 1 && isFinite(lat) && isFinite(lon)) c = [lon, lat];
+      if(c){
+        const a2 = countries.find(a => featByA2.has(a) && d3.geoContains(featByA2.get(a), c))
+          || countries.slice().sort((a,b) => d3.geoDistance(center.get(a)||[0,0], c) - d3.geoDistance(center.get(b)||[0,0], c))[0];
+        stops.push({name, lon: c[0], lat: c[1], a2}); return;
+      }
+      for(const a2 of countries){ const ci = cityIdx.get(a2 + '|' + norm(t));
+        if(ci != null){ stops.push({name, lat: cities[ci][2], lon: cities[ci][3], a2}); return; } }
+      warn.push(`vrstica ${row}: ne najdem kraja »${t}«` + (countries.length === 1 ? ' – uporabljam sredino države' : ' – izpuščen'));
+      if(countries.length === 1){ const cc = center.get(countries[0]) || [0,0]; stops.push({name, lat: cc[1], lon: cc[0], a2: countries[0], guess: true}); }
+    });
+    // države brez mest dobijo točko v svojem središču, na pravem mestu v zaporedju
+    countries.forEach((a2, k) => {
+      if(stops.some(s => s.a2 === a2)) return;
+      const before = new Set(countries.slice(0, k));
+      let at = 0; stops.forEach((s, j) => { if(before.has(s.a2)) at = j + 1; });
+      const cc = center.get(a2) || [0,0];
+      stops.splice(at, 0, {name: '', lat: cc[1], lon: cc[0], a2});
+    });
+    trips.push({start, end, year, countries, stops, note: pick(m, ['opomba','opis','note','komentar']) ?? '',
+      group: pick(m, ['potovanje','trip','skupina']) ?? '', row});
+  });
+
+  // vrstni red: po datumu, če ga imajo vse vrstice; sicer po letu in vrstnem redu v datoteki
+  if(trips.every(t => t.start)) trips.sort((a,b) => a.start - b.start);
+  else trips.sort((a,b) => (a.year ?? 1e9) - (b.year ?? 1e9));
+
+  // stolpec »Potovanje«: zaporedne vrstice z isto oznako so eno potovanje
+  const merged = [];
+  for(const t of trips){
+    const p = merged[merged.length-1];
+    if(p && t.group !== '' && String(p.group) === String(t.group)){
+      p.stops.push(...t.stops); for(const a of t.countries) if(p.countries[p.countries.length-1] !== a) p.countries.push(a);
+      if(t.start && (!p.start || t.start < p.start)) p.start = t.start;
+      const te = t.end || t.start; if(te && (!p.end || te > p.end)) p.end = te;
+      if(t.note) p.note = [p.note, t.note].filter(Boolean).join('; ');
+    } else merged.push(t);
+  }
+  return {trips: merged, warn};
+}
+
+function rowsFromAoA(aoa){
+  const [h, ...rest] = aoa; return rest.map(r => Object.fromEntries(h.map((k,i) => [k, r[i]])));
+}
+
+/* ---------- stanje ---------- */
+let all = [], warnings = [], source = '', year = null, list = [], plan = [];
+let step = 0, phase = 'idle', t0 = 0, playing = false, pausedAt = 0;
+let home = null;
+const cam = {lon: 15, lat: 30, k: 1}, tgt = {lon: 15, lat: 30, k: 1};
+const yKey = t => t.year == null ? 'none' : String(t.year);
+
+function setData(objs, label, save = true){
+  const r = parseObjects(objs); all = r.trips; warnings = r.warn; source = label;
+  const keys = [...new Set(all.map(yKey))];
+  const opts = keys.map(k => `<option value="${k}">${k === 'none' ? 'Brez leta' : k}</option>`);
+  if(keys.length > 1) opts.push('<option value="all">Vsa leta</option>');
+  if(keys.length === 1 && keys[0] === 'none') opts[0] = '<option value="none">Vsa potovanja</option>';
+  $('#year').innerHTML = opts.join('');
+  const years = keys.filter(k => k !== 'none');
+  if(years.length) $('#year').value = years[years.length-1];
+  if(save) try{ localStorage.setItem('potovanja-data', JSON.stringify({objs, label})); }catch(e){}
+  selectYear();
+}
+
+function resolveHome(){
+  const k = norm($('#home').value); const i = cityAny.get(k);
+  home = i != null ? {name: $('#home').value.trim(), c: [cities[i][3], cities[i][2]], a2: cities[i][1]} : null;
+  $('#home').style.borderColor = i != null || !k ? '' : 'var(--hit)';
+}
+
+function selectYear(){
+  const y = $('#year').value; year = y;
+  list = y === 'all' ? all.slice() : all.filter(t => yKey(t) === y);
+  resolveHome(); buildPlan(); renderList(); renderStats(); reset();
+  $('#src').textContent = source;
+  $('#warn').innerHTML = warnings.slice(0, 6).map(esc).join('<br>') + (warnings.length > 6 ? `<br>… in še ${warnings.length - 6}` : '');
+}
+
+function buildPlan(){
+  plan = []; const mode = $('#homeMode').value, H = home ? home.c : null;
+  let pos = H;
+  const goHome = i => { if(H && pos && d3.geoDistance(pos, H) > 1e-4) plan.push({from: pos, to: H, trip: i, stop: -1, home: true}); pos = H; };
+  list.forEach((t, i) => {
+    t.stops.forEach((s, j) => {
+      const to = [s.lon, s.lat]; plan.push({from: pos || to, to, trip: i, stop: j}); pos = to;
+      const nx = t.stops[j+1];
+      if(mode === 'country' && (!nx || nx.a2 !== s.a2)) goHome(i);
+    });
+    if(mode === 'trip') goHome(i);
+  });
+  for(const p of plan){ p.d = d3.geoDistance(p.from, p.to); p.interp = d3.geoInterpolate(p.from, p.to); }
+}
+
+const fmtD = d => `${d.getDate()}. ${d.getMonth()+1}. ${d.getFullYear()}`;
+function fmtRange(a, b){
+  if(!a && !b) return '';
+  if(!a || !b || +a === +b) return fmtD(a || b);
+  return a.getFullYear() === b.getFullYear() ? `${a.getDate()}. ${a.getMonth()+1}. – ${fmtD(b)}` : `${fmtD(a)} – ${fmtD(b)}`;
+}
+function nightsTxt(t){
+  if(!t.start || !t.end || t.end <= t.start) return '';
+  const n = Math.round((t.end - t.start) / DAY); return `${n} ${n === 1 ? 'noč' : n === 2 ? 'noči' : n < 5 ? 'noči' : 'noči'}`;
+}
+const names = a => a.map(x => C[x]?.sl || x);
+const join = (...xs) => xs.filter(Boolean).join(' · ');
+
+function renderList(){
+  $('#list').innerHTML = list.map((t,i) => `<li data-i="${i}"><button><span class="fl">${t.countries.map(a => `<img alt="" src="${flagURL(a)}">`).join('')}</span><span><span class="t">${esc(names(t.countries).join(' → '))}</span><span class="s">${esc(join(t.stops.map(s=>s.name).filter(Boolean).join(' · '), fmtRange(t.start, t.end)) || '—')}</span></span></button></li>`).join('')
+    || '<li class="muted">Za to izbiro ni potovanj.</li>';
+}
+function renderStats(){
+  const km = plan.reduce((s,p) => s + p.d * 6371, 0);
+  const cs = new Set(list.flatMap(t => t.countries)), ct = new Set(list.flatMap(t => t.stops.filter(s=>s.name).map(s => s.a2 + norm(s.name))));
+  $('#stats').innerHTML = [[list.length,'potovanj'],[cs.size,'držav'],[ct.size,'krajev'],[Math.round(km).toLocaleString('sl-SI'),'km']].map(([v,l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('');
+}
+
+/* ---------- animacija ---------- */
+const speed = () => +$('#speed').value;
+const flyMs = p => (700 + 2600 * Math.sqrt(p.d / Math.PI)) / speed();
+const dwellMs = p => (p.home ? 600 : 1700) / speed();
+const zoomFor = d => Math.max(1, Math.min(3.2, 0.42 / (d + 0.1)));
+const stopOf = p => p && !p.home ? list[p.trip].stops[p.stop] : null;
+
+function reset(){
+  playing = false; step = 0; phase = 'idle'; $('#play').textContent = '▶ Predvajaj';
+  card = null; $('#card').classList.add('hide'); $('#stamps').innerHTML = ''; stampSet.clear(); updateBar(0);
+  markList(-1);
+  if(plan.length){ const p = plan[0]; tgt.lon = p.from[0]; tgt.lat = p.from[1]; tgt.k = 1; }
+}
+function play(){
+  if(!plan.length) return;
+  if(phase === 'end') reset();
+  playing = !playing; $('#play').textContent = playing ? '❚❚ Ustavi' : '▶ Nadaljuj';
+  if(playing && phase === 'idle'){ phase = 'fly'; t0 = performance.now(); }
+  else if(playing) t0 = performance.now() - pausedAt;
+  else pausedAt = performance.now() - t0;
+}
+
+function jumpTo(tripIdx){
+  const i = plan.findIndex(p => p.trip === tripIdx && !p.home); if(i < 0) return;
+  plan.forEach(p => p.shown = false);
+  step = i; phase = 'fly'; t0 = performance.now(); pausedAt = 0;
+  $('#stamps').innerHTML = ''; stampSet.clear();
+  for(const p of plan.slice(0, i)) if(!p.home) stamp(stopOf(p).a2);
+  if(!playing) play();
+}
+
+const stampSet = new Set();
+function stamp(a2){ if(stampSet.has(a2)) return; stampSet.add(a2);
+  const im = new Image(); im.src = flagURL(a2); im.alt = C[a2]?.sl || a2; im.title = im.alt; $('#stamps').append(im); }
+
+function markList(i){ document.querySelectorAll('#list li').forEach(li => { const n = +li.dataset.i; li.classList.toggle('on', n === i); li.classList.toggle('done', n < i); });
+  document.querySelector('#list li.on')?.scrollIntoView({block:'nearest', behavior:'smooth'}); }
+
+function showCard(p){
+  const c = $('#card');
+  if(p.home){ card = {title:'Domov', cities:[[home.name,0]]};
+    c.innerHTML = `<h2>Domov</h2><div class="cities">${esc(home.name)}</div>`; c.classList.remove('hide'); return; }
+  const t = list[p.trip], s = t.stops[p.stop];
+  const here = t.stops.map((x,j) => [x,j]).filter(([x]) => x.a2 === s.a2 && x.name);
+  const route = t.countries.length > 1 ? t.countries.map(a => a === s.a2 ? `<b>${esc(C[a]?.sl)}</b>` : esc(C[a]?.sl)).join(' → ') : '';
+  c.innerHTML = `<img class="flag" alt="" src="${flagURL(s.a2)}"><h2>${esc(C[s.a2]?.sl || s.a2)}</h2>
+    ${here.length ? `<div class="cities">${here.map(([x,j]) => j === p.stop ? `<b>${esc(x.name)}</b>` : esc(x.name)).join(' → ')}</div>` : ''}
+    ${route ? `<div class="route">${route}</div>` : ''}
+    <div class="meta">${esc(join(fmtRange(t.start, t.end), nightsTxt(t), `${p.trip+1}/${list.length}`, t.note))}</div>`;
+  c.classList.remove('hide');
+  card = {a2: s.a2, title: C[s.a2]?.sl || s.a2, cities: here.map(([x,j]) => [x.name, j === p.stop]),
+    route: t.countries.length > 1 ? t.countries.map(a => [C[a]?.sl, a === s.a2]) : null,
+    meta: join(fmtRange(t.start, t.end), nightsTxt(t), `${p.trip+1}/${list.length}`, t.note)};
+}
+let card = null, progress = 0;
+function updateBar(f){ progress = f; $('#bar i').style.width = (f*100).toFixed(2) + '%'; }
+
+function tick(now){
+  if(playing && plan.length){
+    const p = plan[step];
+    if(phase === 'fly'){
+      const u = Math.min(1, (now - t0) / flyMs(p));
+      p.u = d3.easeCubicInOut(u);
+      const pos = p.interp(p.u); tgt.lon = pos[0]; tgt.lat = pos[1];
+      tgt.k = zoomFor(p.d) * (1 - 0.35 * Math.sin(Math.PI * u) * Math.min(1, p.d * 3));
+      if(!p.shown){ p.shown = true; markList(p.home ? -1 : p.trip);
+        const prev = plan[step-1], s = stopOf(p);
+        if(s && (!stopOf(prev) || stopOf(prev).a2 !== s.a2 || prev.trip !== p.trip)) showCard(p); }
+      if(u >= 1){ phase = 'dwell'; t0 = now; if(!p.home) stamp(stopOf(p).a2); showCard(p); }
+    } else if(phase === 'dwell' && now - t0 >= dwellMs(p)){
+      p.shown = false;
+      if(step < plan.length - 1){ step++; phase = 'fly'; t0 = now; plan[step].u = 0; plan[step].shown = false; }
+      else { phase = 'end'; playing = false; $('#play').textContent = '▶ Znova'; markList(list.length);
+        const lbl = year === 'all' ? 'Vsa leta' : year === 'none' ? 'Konec' : year;
+        $('#card').innerHTML = `<h2>${esc(lbl)}</h2><div class="cities">${list.length} potovanj · ${stampSet.size} držav</div>`; $('#card').classList.remove('hide');
+        card = {title: String(lbl), cities: [[`${list.length} potovanj · ${stampSet.size} držav`, 0]]};
+        if(rec) rec.endAt = now + 2500; }
+    }
+    updateBar((step + (phase === 'fly' ? (plan[step].u||0) : 1)) / plan.length);
+  } else if(phase === 'idle' && !dragging){
+    tgt.lon += 0.064; tgt.lat += (25 - tgt.lat) * 0.02; tgt.k = 1;
+  }
+  draw();
+  requestAnimationFrame(tick);
+}
+
+/* ---------- risanje ---------- */
+const cv = $('#cv'), ctx = cv.getContext('2d');
+const proj = d3.geoOrthographic().clipAngle(90).precision(0.6);
+const path = d3.geoPath(proj, ctx);
+const grat = d3.geoGraticule10();
+let last = performance.now();
+
+function draw(){
+  const now = performance.now(), dt = Math.min(100, now - last); last = now;
+  const a = 1 - Math.exp(-dt / 260);
+  const dl = ((tgt.lon - cam.lon + 540) % 360) - 180;
+  cam.lon += dl * a; cam.lat += (tgt.lat - cam.lat) * a; cam.k += (tgt.k - cam.k) * a * 0.7;
+  if(dragging){ cam.lon = tgt.lon; cam.lat = tgt.lat; }
+
+  const dpr = Math.min(2, devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight;
+  if(cv.width !== Math.round(w*dpr) || cv.height !== Math.round(h*dpr)){ cv.width = Math.round(w*dpr); cv.height = Math.round(h*dpr); }
+  ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,w,h);
+  render(ctx, w, h, now);
+  if(rec) recordFrame(now);
+}
+
+function render(ctx, w, h, now){
+  path.context(ctx);
+  const sc = Math.max(1, Math.min(w, h) / 650);
+  const R = Math.min(w, h) * 0.42;
+  proj.translate([w/2, h/2]).scale(R * cam.k).rotate([-cam.lon, -cam.lat]);
+  const rad = R * cam.k;
+
+  const g = ctx.createRadialGradient(w/2, h/2, rad*0.9, w/2, h/2, rad*1.15);
+  g.addColorStop(0, 'rgba(111,240,198,.18)'); g.addColorStop(1, 'rgba(111,240,198,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(w/2, h/2, rad*1.15, 0, 7); ctx.fill();
+  const sea = ctx.createRadialGradient(w/2 - rad*.35, h/2 - rad*.35, rad*.1, w/2, h/2, rad);
+  sea.addColorStop(0, '#16485a'); sea.addColorStop(1, '#0a2530');
+  ctx.fillStyle = sea; ctx.beginPath(); path({type:'Sphere'}); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,.06)'; ctx.lineWidth = 1; ctx.beginPath(); path(grat); ctx.stroke();
+  if(!features.length) return;
+
+  const curA2 = phase !== 'idle' ? stopOf(plan[step])?.a2 : null;
+  const seen = phase === 'idle' ? new Set(list.flatMap(t => t.countries)) : stampSet;
+  ctx.fillStyle = '#2b5560'; ctx.beginPath(); for(const f of features) if(!seen.has(f.a2)) path(f); ctx.fill();
+  ctx.fillStyle = '#c94a5f'; ctx.beginPath(); for(const f of features) if(seen.has(f.a2) && f.a2 !== curA2) path(f); ctx.fill();
+  if(curA2 && featByA2.has(curA2)){ ctx.fillStyle = '#ff5d73'; ctx.beginPath(); path(featByA2.get(curA2)); ctx.fill(); }
+  ctx.strokeStyle = 'rgba(7,20,25,.7)'; ctx.lineWidth = .6; ctx.beginPath(); path(borders); ctx.stroke();
+
+  const done = phase === 'idle' ? plan : plan.slice(0, step);
+  ctx.lineCap = 'round';
+  for(const p of done){ ctx.strokeStyle = p.home ? 'rgba(111,240,198,.35)' : 'rgba(111,240,198,.8)'; ctx.setLineDash(p.home ? [4,5] : []); ctx.lineWidth = 1.8*sc;
+    ctx.beginPath(); path({type:'LineString', coordinates:[p.from, p.to]}); ctx.stroke(); }
+  ctx.setLineDash([]);
+  let plane = null;
+  if(phase !== 'idle' && plan[step]){
+    const p = plan[step], u = phase === 'fly' ? (p.u || 0) : 1;
+    const n = Math.max(2, Math.ceil(40 * u)); const pts = d3.range(n + 1).map(i => p.interp(u * i / n));
+    ctx.strokeStyle = p.home ? 'rgba(111,240,198,.6)' : '#6ff0c6'; ctx.lineWidth = 3*sc; ctx.beginPath(); path({type:'LineString', coordinates: pts}); ctx.stroke();
+    plane = pts[pts.length - 1];
+  }
+
+  const vis = c => d3.geoDistance(c, [cam.lon, cam.lat]) < Math.PI/2 - 0.02;
+  const shown = []; const upto = phase === 'idle' ? plan.length : step + (phase === 'fly' ? 0 : 1);
+  for(let i = 0; i < upto; i++){ const p = plan[i]; if(!p.home) shown.push([p.to, stopOf(p), i === step && phase !== 'idle']); }
+  ctx.font = `600 ${Math.round(13*sc)}px Outfit, system-ui, sans-serif`; ctx.textBaseline = 'middle';
+  for(const [c, s, cur] of shown){ if(!vis(c)) continue; const [x,y] = proj(c);
+    ctx.fillStyle = cur ? '#fff' : '#ffd0d7'; ctx.beginPath(); ctx.arc(x, y, (cur ? 5 : 3)*sc, 0, 7); ctx.fill();
+    if(s.name && (cur || cam.k > 1.6)){ ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(7,20,25,.85)'; ctx.strokeText(s.name, x + 8*sc, y); ctx.fillStyle = cur ? '#fff' : '#cfe3e0'; ctx.fillText(s.name, x + 8*sc, y); } }
+  if(home && vis(home.c)){ const [x,y] = proj(home.c);
+    ctx.fillStyle = '#6ff0c6'; ctx.beginPath(); ctx.rect(x-4, y-4, 8, 8); ctx.fill(); }
+  if(plane && vis(plane)){ const [x,y] = proj(plane); const pulse = (6 + 3 * Math.sin(now / 160))*sc;
+    const gg = ctx.createRadialGradient(x, y, 0, x, y, pulse * 3); gg.addColorStop(0, 'rgba(255,255,255,.9)'); gg.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(x, y, pulse * 3, 0, 7); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y, 4.5*sc, 0, 7); ctx.fill(); }
+}
+
+/* ---------- izvoz videa ---------- */
+let rec = null, lastVideo = null, dlNs = null;
+self.claude?.use?.('downloads').then(n => { dlNs = n; if(n) $('#recNote').hidden = true; }).catch(() => {});
+$('#dl').addEventListener('click', async e => {
+  if(!dlNs || !lastVideo) return; e.preventDefault();
+  try{ await dlNs.save({filename: lastVideo.name, data: lastVideo.blob}); }
+  catch(err){ if(err?.code !== 'declined') $('#warn').textContent = 'Videa ni bilo mogoče shraniti (' + (err?.code || err) + ').'; }
+});
+const flagImgs = new Map();
+function flagImg(a2){
+  if(!flagImgs.has(a2)){ const u = flagURL(a2); if(!u) return null; const im = new Image(); im.src = u; flagImgs.set(a2, im); }
+  const im = flagImgs.get(a2); return im.complete && im.naturalWidth ? im : null;
+}
+function fit(x, t, max){ if(x.measureText(t).width <= max) return t; while(t.length > 1 && x.measureText(t + '…').width > max) t = t.slice(0, -1); return t + '…'; }
+function rrect(x, X, Y, W, H, r){ x.beginPath(); x.roundRect ? x.roundRect(X, Y, W, H, r) : x.rect(X, Y, W, H); }
+
+// vrstica z odebeljenimi deli: segs = [[besedilo, poudarjeno], …]
+function segLine(x, segs, X, Y, max, size, hi, lo){
+  let cx = X;
+  segs.forEach(([t, b], i) => {
+    const txt = (i ? ' → ' : '') + t;
+    x.font = `${b ? 700 : 500} ${size}px Outfit, system-ui, sans-serif`;
+    const fitted = fit(x, txt, Math.max(0, X + max - cx)); if(!fitted || fitted === '…') return;
+    x.fillStyle = b ? hi : lo; x.fillText(fitted, cx, Y); cx += x.measureText(fitted).width;
+  });
+}
+
+function recordFrame(now){
+  const {x, W, H} = rec, s = Math.min(W, H) / 720;
+  x.setTransform(1,0,0,1,0,0);
+  const bg = x.createRadialGradient(W/2, H/2, 0, W/2, H/2, Math.max(W, H) * .6);
+  bg.addColorStop(0, '#0e2b35'); bg.addColorStop(1, '#071419');
+  x.fillStyle = bg; x.fillRect(0, 0, W, H);
+  render(x, W, H, now);
+  x.textBaseline = 'top';
+
+  // naslov
+  const lbl = year === 'all' ? 'Vsa leta' : year === 'none' ? '' : year;
+  const tall = H > W * 1.2;
+  x.font = `800 ${40*s}px Outfit, system-ui, sans-serif`; x.fillStyle = '#eaf4f2'; x.textAlign = tall ? 'center' : 'right';
+  x.fillText(lbl ? `Moja potovanja ${lbl}` : 'Moja potovanja', tall ? W/2 : W - 32*s, 30*s);
+  x.textAlign = 'left';
+
+  // kartica
+  if(card){
+    const P = 22*s, maxW = Math.min(W - 64*s, 560*s), X0 = 32*s, Y0 = tall ? 100*s : 30*s;
+    const fl = card.a2 ? flagImg(card.a2) : null;
+    let hgt = P + 40*s + P; if(fl) hgt += 70*s; if(card.cities?.length) hgt += 32*s; if(card.route) hgt += 28*s; if(card.meta) hgt += 26*s;
+    x.font = `800 ${36*s}px Outfit, system-ui, sans-serif`;
+    const tw = card.route || card.meta ? maxW : Math.min(maxW, Math.max(260*s, x.measureText(card.title).width + 2*P));
+    x.fillStyle = 'rgba(7,20,25,.85)'; rrect(x, X0, Y0, tw, hgt, 18*s); x.fill();
+    x.strokeStyle = '#1d3b45'; x.lineWidth = 1.5*s; x.stroke();
+    let y = Y0 + P;
+    if(fl){ x.drawImage(fl, X0 + P, y, 80*s, 60*s); y += 70*s; }
+    x.fillStyle = '#eaf4f2'; x.fillText(fit(x, card.title, tw - 2*P), X0 + P, y); y += 44*s;
+    if(card.cities?.length){ segLine(x, card.cities, X0 + P, y, tw - 2*P, 22*s, '#ff5d73', '#eaf4f2'); y += 32*s; }
+    if(card.route){ segLine(x, card.route, X0 + P, y, tw - 2*P, 18*s, '#eaf4f2', '#8fb0b0'); y += 28*s; }
+    if(card.meta){ x.font = `500 ${17*s}px Outfit, system-ui, sans-serif`; x.fillStyle = '#8fb0b0'; x.fillText(fit(x, card.meta, tw - 2*P), X0 + P, y); }
+  }
+
+  // zbrane zastave
+  const st = [...stampSet], fw = 48*s, fh = 36*s, gap = 8*s, perRow = Math.max(1, Math.floor((W - 40*s) / (fw + gap)));
+  st.forEach((a2, i) => {
+    const row = Math.floor(i / perRow), col = i % perRow, n = Math.min(perRow, st.length - row * perRow);
+    const X = (W - (n * (fw + gap) - gap)) / 2 + col * (fw + gap), Y = H - 30*s - fh - row * (fh + gap);
+    const im = flagImg(a2); if(im) x.drawImage(im, X, Y, fw, fh);
+  });
+
+  // napredek
+  x.fillStyle = '#1d3b45'; x.fillRect(0, H - 8*s, W, 8*s);
+  x.fillStyle = '#6ff0c6'; x.fillRect(0, H - 8*s, W * progress, 8*s);
+
+  if(rec.endAt && now > rec.endAt) stopRec(true);
+}
+
+function startRec(){
+  if(!plan.length) return;
+  const [W, H] = {'16:9':[1920,1080], '9:16':[1080,1920], '1:1':[1080,1080]}[$('#fmt').value];
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const types = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
+  const mime = window.MediaRecorder && c.captureStream ? types.find(t => MediaRecorder.isTypeSupported(t)) : null;
+  if(!mime){ $('#warn').textContent = 'Ta brskalnik ne zna posneti videa. Poskusi v Chromu, Edgu ali Firefoxu.'; return; }
+  const mr = new MediaRecorder(c.captureStream(30), {mimeType: mime, videoBitsPerSecond: 12e6});
+  const chunks = []; mr.ondataavailable = e => e.data.size && chunks.push(e.data);
+  mr.onstop = () => {
+    const blob = new Blob(chunks, {type: mime.split(';')[0]});
+    const ext = mime.includes('mp4') ? 'mp4' : 'webm', name = `potovanja-${year}.${ext}`;
+    const a = $('#dl'); if(a.href) URL.revokeObjectURL(a.href);
+    a.href = URL.createObjectURL(blob); a.download = name; a.hidden = false;
+    a.textContent = `⬇ ${name} (${(blob.size/1048576).toFixed(1)} MB)`;
+    lastVideo = {blob, name};
+    if(!dlNs) try{ a.click(); }catch(e){}
+  };
+  rec = {c, x: c.getContext('2d'), W, H, mr, endAt: 0};
+  reset(); recordFrame(performance.now());
+  mr.start(1000);
+  $('#recBtn').textContent = '■ Ustavi snemanje'; $('#recBtn').classList.add('on');
+  setTimeout(() => { if(rec && !playing) play(); }, 1200);
+}
+function stopRec(){
+  if(!rec) return; const r = rec; rec = null;
+  try{ r.mr.stop(); }catch(e){}
+  $('#recBtn').textContent = '⏺ Izvozi video'; $('#recBtn').classList.remove('on');
+}
+
+
+let dragging = false, dragFrom = null;
+cv.addEventListener('pointerdown', e => { if(playing) return; dragging = true; dragFrom = [e.clientX, e.clientY, tgt.lon, tgt.lat]; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => { if(!dragging) return; const s = 0.35 / cam.k;
+  tgt.lon = dragFrom[2] - (e.clientX - dragFrom[0]) * s; tgt.lat = Math.max(-80, Math.min(80, dragFrom[3] + (e.clientY - dragFrom[1]) * s)); });
+cv.addEventListener('pointerup', () => dragging = false);
+cv.addEventListener('wheel', e => { if(playing) return; e.preventDefault(); tgt.k = Math.max(.8, Math.min(4, tgt.k * (e.deltaY < 0 ? 1.12 : 1/1.12))); }, {passive:false});
+
+/* ---------- dogodki ---------- */
+function readBuffer(buf, name, save = true){
+  const wb = XLSX.read(buf, {type:'array', cellDates:true});
+  const sh = wb.Sheets[wb.SheetNames[0]];
+  setData(XLSX.utils.sheet_to_json(sh, {raw:true, defval:''}), `Iz datoteke ${name}`, save);
+}
+async function readFile(f){
+  try{ readBuffer(await f.arrayBuffer(), f.name); }
+  catch(err){ $('#warn').textContent = 'Datoteke ne znam prebrati: ' + err.message; }
+}
+$('#file').addEventListener('change', e => e.target.files[0] && readFile(e.target.files[0]));
+$('#stage').addEventListener('dragover', e => e.preventDefault());
+$('#stage').addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if(f) readFile(f); });
+$('#year').addEventListener('change', selectYear);
+$('#homeMode').addEventListener('change', selectYear);
+$('#home').addEventListener('change', selectYear);
+$('#play').addEventListener('click', play);
+$('#restart').addEventListener('click', () => { if(rec) stopRec(); reset(); });
+$('#recBtn').addEventListener('click', () => rec ? stopRec() : startRec());
+if(window.top !== window.self){ $('#recNote').hidden = false; $('#recNote').textContent = 'Če prenos videa tukaj ne deluje, ga izvozi na svoji strani (GitHub, Netlify).'; }
+$('#list').addEventListener('click', e => { const li = e.target.closest('li[data-i]'); if(li) jumpTo(+li.dataset.i); });
+$('#demo').addEventListener('click', () => setData(rowsFromAoA(DEMO), 'Vzorčni podatki – naloži svoj Excel zgoraj.'));
+$('#usePaste').addEventListener('click', () => {
+  const txt = $('#paste').value.trim(); if(!txt) return;
+  setData(rowsFromAoA(txt.split(/\r?\n/).map(l => l.split('\t'))), 'Iz prilepljenih vrstic');
+});
+addEventListener('keydown', e => { if(e.code === 'Space' && !/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName)){ e.preventDefault(); play(); } });
+
+/* ---------- zagon ---------- */
+requestAnimationFrame(tick);
+(async () => {
+  try{
+    const [world, clist] = await Promise.all([getJSON('world.json','zemljevid'), fetch('countries.json').then(r => r.json())]);
+    buildWorld(world, buildCountries(clist));
+    buildCities(await getJSON('cities.json','seznam mest'));
+    $('#load').remove();
+    // datoteka potovanja.xlsx poleg index.html (npr. na GitHubu) se naloži sama
+    let own = null; try{ const r = await fetch('potovanja.xlsx', {cache:'no-store'}); if(r.ok) own = await r.arrayBuffer(); }catch(e){}
+    let saved = null; try{ saved = JSON.parse(localStorage.getItem('potovanja-data')); }catch(e){}
+    if(own) readBuffer(own, 'potovanja.xlsx', false);
+    else if(saved?.objs && !/^Vzor/.test(saved.label || '')) setData(saved.objs.map(o => { for(const k in o) if(typeof o[k] === 'string' && /^\d{4}-\d\d-\d\dT/.test(o[k])) o[k] = new Date(o[k]); return o; }), saved.label);
+    else setData(rowsFromAoA(DEMO), 'Vzorčni podatki – naloži svoj Excel zgoraj.');
+    flags = await fetch('flags.json').then(r => r.json());
+    renderList(); if(phase !== 'idle' && plan[step]) showCard(plan[step]);
+  }catch(err){ $('#load').textContent = 'Napaka pri nalaganju: ' + err.message; }
+})();
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
