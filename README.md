@@ -1,2 +1,2 @@
 # moja-potovanja
-Animacija mojih potovanj na vrtečem globusu
+Animacija mojih potovanj na vrtečem globusu.
