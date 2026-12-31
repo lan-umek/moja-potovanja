@@ -80,14 +80,11 @@ body[data-mode=edit] #cv{cursor:crosshair}
 #card.home{border:7px double var(--home)}
 #card.pop{animation:pop .22s ease-out}
 @keyframes pop{from{transform:scale(1.12)}to{transform:none}}
-.again .badge{background:var(--hit);color:#2a0409}.home .badge{background:var(--home);color:#04231a}
 body.rec #card,body.rec #stamps,body.rec #legend,body.rec #bar{display:none}
-#card .flag{width:84px;height:63px;border-radius:6px;box-shadow:0 2px 12px rgba(0,0,0,.5);display:block;margin-bottom:10px;object-fit:cover;background:var(--land)}
+#card .flag{width:112px;height:84px;border-radius:6px;box-shadow:0 2px 12px rgba(0,0,0,.5);display:block;margin-bottom:10px;object-fit:cover;background:var(--land)}
 #card h2{margin:0;font-size:28px;line-height:1.05}
 #card .cities{margin:6px 0 2px;font-size:17px}
 #card .cities b{color:var(--hit)}
-#card .route,#card .meta{font-size:14px;color:var(--mute)}
-#card .route b{color:var(--ink)}
 .badge{display:inline-block;background:var(--new);color:#2b1c00;font-weight:700;font-size:13px;line-height:1.3;border-radius:6px;padding:2px 7px;white-space:nowrap}
 #card .badge{font-size:15px;margin:8px 0 2px;padding:3px 9px}
 #load{position:absolute;inset:0;display:grid;place-items:center;font-size:18px;color:var(--mute)}
@@ -662,19 +659,13 @@ function setCard(c, pop){
   card = c; const el = $('#card');
   el.innerHTML = `${c.a2 ? `<img class="flag" alt="" src="${flagURL(c.a2)}">` : ''}<h2>${esc(c.title)}</h2>${c.badge ? `<span class="badge">${esc(c.badge)}</span>` : ''}
     ${c.cities?.length ? `<div class="cities">${c.cities.map(([t,b]) => b ? `<b>${esc(t)}</b>` : esc(t)).join(' → ')}</div>` : ''}
-    ${c.route ? `<div class="route">${c.route.map(([t,b]) => b ? `<b>${esc(t)}</b>` : esc(t)).join(' → ')}</div>` : ''}
-    ${c.meta ? `<div class="meta">${esc(c.meta)}</div>` : ''}`;
+`;
   el.className = `view ${c.kind || ''}`; if(pop){ void el.offsetWidth; el.classList.add('pop'); }
 }
-// kartica se zamenja ob pristanku, hkrati z zvokom, in kaže državo, v kateri sem
+// kartica se zamenja ob pristanku, hkrati z zvokom: samo zastava in ime države, vrsto obiska pove okvir
 function showCard(p, t, pop){
-  const kind = kindOf(p);
-  if(p.home) return setCard({kind, t, a2: home.a2, title: nm(home.a2), badge: '⌂ Doma', cities: [[home.name, 0]]}, pop);
-  const tr = list[p.trip], x = tr.stops[p.stop], num = tr.fresh.get(x.a2);
-  setCard({kind, t: pop ? t : 0, a2: x.a2, title: nm(x.a2), badge: {fresh: `★ Nova država, ${num}. po vrsti`, again: '✓ Že obiskana država', home: '⌂ Doma'}[kind] || '',
-    cities: tr.stops.map((y,j) => [y,j]).filter(([y]) => y.seg === x.seg && y.name).map(([y,j]) => [y.name, j === p.stop]),
-    route: tr.countries.length > 1 ? tr.countries.map((a,k) => [nm(a), k === x.seg]) : null,
-    meta: join(fmtRange(tr.start, tr.end), nightsTxt(tr), `${p.trip+1}/${list.length}`, tr.note)}, pop);
+  const a2 = p.home ? home.a2 : stopOf(p).a2;
+  setCard({kind: kindOf(p), t: pop ? t : 0, a2, title: nm(a2)}, pop);
 }
 function updateBar(f){ progress = f; $('#bar i').style.width = (f*100).toFixed(2) + '%'; }
 
@@ -696,7 +687,7 @@ function tick(){
       if(step < plan.length - 1) begin(step + 1, t);
       else { phase = 'end'; playing = false; $('#play').textContent = '▶ Znova'; markList(list.length);
         const nNew = freshAll.size, nC = stampT.size;
-        setCard({title: year === 'all' ? 'Vsa leta' : year === 'none' ? 'Konec' : year, badge: showNew() && nNew ? `★ ${pl(nNew, W.fresh)}` : '', kind: showNew() && nNew ? 'fresh' : '',
+        setCard({title: year === 'all' ? 'Vsa leta' : year === 'none' ? 'Konec' : year, badge: showNew() && nNew ? `★ ${pl(nNew, W.fresh)}` : '', 
           cities: [[`${pl(list.length, W.trip)} · ${pl(nC, W.land)}`, 0]]});
         if(soundOn() && ac) sfx.end(now);
         if(rec) rec.endAt = now + 2500; }
@@ -836,9 +827,9 @@ function recordFrame(now){
   if(card){
     const P = 22*s, maxW = Math.min(W - 64*s, 560*s), X0 = 32*s, Y0 = tall ? 100*s : 30*s;
     const fl = card.a2 ? flagImg(card.a2) : null;
-    let hgt = P + 40*s + P; if(fl) hgt += 70*s; if(card.badge) hgt += 38*s; if(card.cities?.length) hgt += 32*s; if(card.meta) hgt += 26*s;
+    let hgt = P + 40*s + P; if(fl) hgt += 104*s; if(card.badge) hgt += 38*s; if(card.cities?.length) hgt += 32*s; 
     x.font = `800 ${36*s}px Outfit, system-ui, sans-serif`;
-    const tw = card.a2 ? maxW : Math.min(maxW, Math.max(400*s, x.measureText(card.title).width + 2*P));
+    const tw = Math.min(maxW, Math.max((card.a2 ? 200 : 400)*s, x.measureText(card.title).width + 2*P));
     x.save(); const q = card.t ? Math.max(0, 1 - (now - card.t) / 220) : 0, z = 1 + 0.12 * q * q;   // ob pristanku okvir poskoči
     x.translate(X0 + tw/2, Y0 + hgt/2); x.scale(z, z); x.translate(-X0 - tw/2, -Y0 - hgt/2);
     x.fillStyle = 'rgba(7,20,25,.88)'; rrect(x, X0, Y0, tw, hgt, 18*s); x.fill();
@@ -846,11 +837,10 @@ function recordFrame(now){
     if(card.kind === 'fresh'){ line(0, 6, '#ffc64a'); line(8, 2.5, '#ffc64a'); } else if(card.kind === 'again') line(0, 4, '#ff5d73');
     else if(card.kind === 'home'){ line(0, 3, '#4fd0a5'); line(-7, 3, '#4fd0a5'); } else line(0, 1.5, '#1d3b45');
     let y = Y0 + P;
-    if(fl){ x.drawImage(fl, X0 + P, y, 80*s, 60*s); y += 70*s; }
+    if(fl){ x.drawImage(fl, X0 + P, y, 120*s, 90*s); y += 104*s; }
     x.fillStyle = '#eaf4f2'; x.fillText(fit(x, card.title, tw - 2*P), X0 + P, y); y += 44*s;
-    if(card.badge){ x.font = `700 ${19*s}px Outfit, system-ui, sans-serif`; const bw = Math.min(tw - 2*P, x.measureText(card.badge).width + 20*s); x.fillStyle = {again: '#ff5d73', home: '#4fd0a5'}[card.kind] || '#ffc64a'; rrect(x, X0 + P, y, bw, 30*s, 7*s); x.fill(); x.fillStyle = '#1c1204'; x.fillText(fit(x, card.badge, bw - 16*s), X0 + P + 10*s, y + 6*s); y += 38*s; }
+    if(card.badge){ x.font = `700 ${19*s}px Outfit, system-ui, sans-serif`; const bw = Math.min(tw - 2*P, x.measureText(card.badge).width + 20*s); x.fillStyle = '#ffc64a'; rrect(x, X0 + P, y, bw, 30*s, 7*s); x.fill(); x.fillStyle = '#1c1204'; x.fillText(fit(x, card.badge, bw - 16*s), X0 + P + 10*s, y + 6*s); y += 38*s; }
     if(card.cities?.length){ segLine(x, card.cities, X0 + P, y, tw - 2*P, 22*s, '#ff5d73', '#eaf4f2'); y += 32*s; }
-    if(card.meta){ x.font = `500 ${17*s}px Outfit, system-ui, sans-serif`; x.fillStyle = '#8fb0b0'; x.fillText(fit(x, card.meta, tw - 2*P), X0 + P, y); }
     x.restore();
   }
 
